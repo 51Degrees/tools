@@ -13,7 +13,7 @@ $repos = @(
     '51degrees-python'
     '51degrees-rust'
     'internal-common-dotnet'
-    # 'pipeline-wordpress' # disabled due to CopyrightUpdater requiring having the language in the repo name
+    # '51degrees-wordpress' # disabled due to CopyrightUpdater requiring having the language in the repo name
 )
 
 foreach ($repo in $repos) {
