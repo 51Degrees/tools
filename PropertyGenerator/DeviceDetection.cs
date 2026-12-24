@@ -142,7 +142,9 @@ namespace PropertyGenerationTool
                     "This file is produced by the 51Degrees PropertyGenerator tool from the\n" +
                     "common metadata. It defines the [`DeviceData`] trait, one accessor per\n" +
                     "documented property, and implements it for the hand-written\n" +
-                    "[`DeviceDataBase`] by delegating to its by-name dynamic-bag getters.\n" +
+                    "[`DeviceDataBase`] by delegating to its getters, each given the slot of\n" +
+                    "the accessor's property in [`TYPED_PROPERTY_NAMES`] so that it reads\n" +
+                    "by the position its reader resolved rather than by name.\n" +
                     "Each property resolves to a single typed value (or a list for the\n" +
                     "list-valued properties).",
                 traitDescription:

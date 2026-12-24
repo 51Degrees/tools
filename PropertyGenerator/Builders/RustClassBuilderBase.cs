@@ -25,6 +25,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using PropertyGenerationTool;
 
 namespace PropertyGenerator.Builders
@@ -47,8 +48,10 @@ namespace PropertyGenerator.Builders
         protected abstract string DataBaseType { get; }
 
         /// <summary>
-        /// The by-name store getter on the data base to delegate to for a property,
-        /// e.g. "string", "integer", "boolean", "float", "weighted_string".
+        /// The store getter on the data base to delegate to for a property,
+        /// e.g. "string", "integer", "boolean", "float", "weighted_string". The
+        /// impl calls it with "_at" appended, giving the accessor's slot in
+        /// TYPED_PROPERTY_NAMES and the property's name.
         /// </summary>
         protected abstract string GetStoreGetter(T property);
 
@@ -111,6 +114,10 @@ namespace PropertyGenerator.Builders
             {
                 description = $"The `{GetPropertyName(property)}` property.";
             }
+            else
+            {
+                description = EscapeForRustdoc(description);
+            }
 
             var doc = new StringBuilder(description);
             var (url, valueTable) = GetPropertyDocumentation(property);
@@ -142,6 +149,18 @@ namespace PropertyGenerator.Builders
                 doc.Append('\n').Append(fence);
             }
             return doc.ToString();
+        }
+
+        /// <summary>
+        /// A metadata description as rustdoc shows it as written: an opening
+        /// angle bracket that starts an HTML-like token, such as `<video>`, is
+        /// escaped so that rustdoc does not take it for a tag and drop it, and
+        /// a bare URL is put in angle brackets so that it becomes a link.
+        /// </summary>
+        private static string EscapeForRustdoc(string description)
+        {
+            var escaped = Regex.Replace(description, "<(?=[A-Za-z/])", "\\<");
+            return Regex.Replace(escaped, "https?://[^\\s<>)]+", "<$0>");
         }
 
         /// <summary>
@@ -178,11 +197,12 @@ namespace PropertyGenerator.Builders
 
             writer.WriteLine(copyright);
             WriteInnerDoc(writer, moduleDescription);
-            // Property descriptions are taken verbatim from the metadata, so some
-            // contain bare URLs or angle-bracketed HTML-like tokens (the HTML5
-            // feature-support properties name elements such as `<header>`).
-            // Rustdoc would otherwise warn on these, so the lints are allowed for
-            // this generated file rather than mangling the descriptions.
+            // Property descriptions come from the metadata, so some contain bare
+            // URLs or angle-bracketed HTML-like tokens (the HTML5 feature-support
+            // properties name elements such as `<header>`). EscapeForRustdoc
+            // handles the forms seen so far, and the lints are allowed for this
+            // generated file so that a form it misses cannot fail a build that
+            // denies warnings.
             writer.WriteLine("#![allow(rustdoc::bare_urls, rustdoc::invalid_html_tags)]");
             writer.WriteLine();
             foreach (var use in uses)
@@ -208,7 +228,9 @@ namespace PropertyGenerator.Builders
             writer.WriteLine("}");
             writer.WriteLine();
 
-            // Impl that delegates to the by-name store getters.
+            // Impl that delegates to the store getters, giving each the slot of
+            // its property in TYPED_PROPERTY_NAMES, so a reader that resolved
+            // the slots once reads by position rather than by name.
             writer.WriteLine($"impl {traitName} for {DataBaseType} {{");
             for (int i = 0; i < filtered.Length; i++)
             {
@@ -216,7 +238,7 @@ namespace PropertyGenerator.Builders
                 writer.WriteLine(
                     $"    fn {GetGetterName(property)}(&self) -> {GetPropertyType(property)} {{");
                 writer.WriteLine(
-                    $"        self.{GetStoreGetter(property)}(\"{GetPropertyName(property)}\")");
+                    $"        self.{GetStoreGetter(property)}_at({i}, \"{GetPropertyName(property)}\")");
                 writer.WriteLine("    }");
                 if (i != filtered.Length - 1)
                 {
@@ -240,6 +262,50 @@ namespace PropertyGenerator.Builders
                     $"PropertyValueType::{GetCoreValueType(property)}),");
             }
             writer.WriteLine("];");
+            writer.WriteLine();
+
+            // The slot table the impl's getters are given positions in.
+            WriteOuterDoc(
+                writer,
+                Wrap(
+                    $"The property each [`{traitName}`] accessor reads, at the slot " +
+                    "the accessor passes to its getter, in the order the accessors " +
+                    "are declared. A reader resolves the position of each once when " +
+                    "its data set loads, so a typed read looks no name up.",
+                    78 - "/// ".Length),
+                "");
+            writer.WriteLine("pub const TYPED_PROPERTY_NAMES: &[&str] = &[");
+            foreach (var property in filtered)
+            {
+                writer.WriteLine($"    \"{GetPropertyName(property)}\",");
+            }
+            writer.WriteLine("];");
+        }
+
+        /// <summary>
+        /// Break text into lines of at most the given width at spaces, which
+        /// rustfmt leaves as they are, so a line longer than the width holds a
+        /// single word.
+        /// </summary>
+        private static string Wrap(string text, int width)
+        {
+            var lines = new List<string>();
+            var line = new StringBuilder();
+            foreach (var word in text.Split(' '))
+            {
+                if (line.Length > 0 && line.Length + 1 + word.Length > width)
+                {
+                    lines.Add(line.ToString());
+                    line.Clear();
+                }
+                if (line.Length > 0)
+                {
+                    line.Append(' ');
+                }
+                line.Append(word);
+            }
+            lines.Add(line.ToString());
+            return string.Join("\n", lines);
         }
 
         /// <summary>
