@@ -143,10 +143,12 @@ namespace PropertyGenerator
                     "This file is produced by the 51Degrees PropertyGenerator tool from the\n" +
                     "common metadata. It defines the [`IpIntelligenceData`] trait, one accessor\n" +
                     "per documented property, and implements it for the hand-written\n" +
-                    "[`IpIntelligenceDataBase`] by delegating to its by-name stores. Plain\n" +
-                    "properties resolve to a single typed value; the weighted properties\n" +
-                    "(the country-code distributions and `Mcc`) resolve to an ordered list of\n" +
-                    "weighted candidates.",
+                    "[`IpIntelligenceDataBase`] by delegating to its getters, each given the\n" +
+                    "slot of the accessor's property in [`TYPED_PROPERTY_NAMES`] so that it\n" +
+                    "reads by the position its reader resolved rather than by name. Plain\n" +
+                    "properties resolve to a single typed value, and the weighted properties\n" +
+                    "(the country-code distributions, `Mcc` and `StateGeoNameIdsGeographical`)\n" +
+                    "resolve to an ordered list of weighted candidates.",
                 traitDescription:
                     "Strongly-typed read accessors for IP Intelligence properties.\n" +
                     "\n" +
