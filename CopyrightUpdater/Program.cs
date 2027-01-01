@@ -173,6 +173,54 @@ namespace CopyrightUpdater
                     || IsCopyrightBreak(buffer, k + 1, isPythodDir)));
         }
 
+        // A file is read and written a byte to a character, so every byte
+        // outside the license comment stays as it is, valid UTF-8 or not.
+        private static string ReadText(FileInfo file)
+        {
+            return Encoding.Latin1.GetString(File.ReadAllBytes(file.FullName));
+        }
+
+        private static void WriteText(FileInfo file, string text)
+        {
+            var temp = file.FullName + ".COPYRIGHT.TEMP";
+            File.WriteAllBytes(temp, Encoding.Latin1.GetBytes(text));
+            File.Replace(temp, file.FullName, null);
+        }
+
+        // In Python a comment can follow the license with no line between
+        // them. The license ends at its closing line of asterisks.
+        private static string PythonLicense(string comment)
+        {
+            var lines = comment.Split('\n');
+            for (int i = 1; i < lines.Length; i++)
+            {
+                if (lines[i].StartsWith("# ****"))
+                {
+                    return string.Join('\n', lines.Take(i + 1));
+                }
+            }
+            return comment;
+        }
+
+        private static string AddComment(FileInfo file, string text, string comment)
+        {
+            const string php = "<?php";
+            const string byteOrderMark = "\u00EF\u00BB\u00BF";
+            if (file.Extension == ".php")
+            {
+                var start = text.IndexOf(php, StringComparison.Ordinal);
+                if (start < 0)
+                {
+                    return text;
+                }
+                var end = start + php.Length;
+                return text.Substring(0, end) + "\n" + comment + "\n\n" + text.Substring(end);
+            }
+            return text.StartsWith(byteOrderMark, StringComparison.Ordinal)
+                ? byteOrderMark + comment + "\n\n" + text.Substring(byteOrderMark.Length)
+                : comment + "\n\n" + text;
+        }
+
         private static void LicenseHeaderProcess(DirectoryInfo dir, Config config, bool enforce)
         {
             var dirConfig = GetDirConfig(dir, config);
@@ -185,6 +233,7 @@ namespace CopyrightUpdater
             int updated = 0;
             int added = 0;
             int unknownpatent = 0;
+            int otherlicense = 0;
 
             var filesByLicenseText = new ConcurrentDictionary<string, ConcurrentBag<string>>();
 
@@ -198,36 +247,42 @@ namespace CopyrightUpdater
 
                     string commentText = "";
 
-                    using (var reader = file.OpenText())
+                    var fileText = ReadText(file);
+                    char[] buffer = fileText.ToCharArray();
+
+                    for (int i = 0; i < buffer.Length; i++)
                     {
-                        char[] buffer = new char[file.Length];
-
-                        reader.ReadBlock(buffer, 0, buffer.Length);
-
-                        for (int i = 0; i < buffer.Length; i++)
+                        if (IsCopyrightStart(buffer, i, isPythodDir))
                         {
-                            if (IsCopyrightStart(buffer, i, isPythodDir))
+                            for (int j = i + 1; j < buffer.Length; j++)
                             {
-                                for (int j = i + 1; j < buffer.Length; j++)
+                                if (IsCopyrightBreak(buffer, j, isPythodDir))
                                 {
-                                    if (IsCopyrightBreak(buffer, j, isPythodDir))
+                                    // If we're dealing with a Python file then make sure we
+                                    // retain the final 'newline'.
+                                    if (dirConfig.directoryKey == "python")
                                     {
-                                        // If we're dealing with a Python file then make sure we
-                                        // retain the final 'newline'.
-                                        if (dirConfig.directoryKey == "python")
-                                        {
-                                            j -= 2;
-                                        }
-                                        commentText = new string(buffer.Skip(i).Take(j - i + 2).ToArray());
-                                        break;
+                                        j -= 2;
                                     }
+                                    commentText = new string(buffer.Skip(i).Take(j - i + 2).ToArray());
+                                    break;
                                 }
-                                break;
                             }
+                            break;
                         }
                     }
 
-                    if (commentText.Contains("copyright", StringComparison.OrdinalIgnoreCase))
+                    if (isPythodDir)
+                    {
+                        commentText = PythonLicense(commentText);
+                    }
+
+                    // Code under another license keeps the license it has.
+                    if (commentText.Contains("Apache License", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Interlocked.Increment(ref otherlicense);
+                    }
+                    else if (commentText.Contains("copyright", StringComparison.OrdinalIgnoreCase))
                     {
                         var newComment = "";
                         if (commentText.Contains("patent", StringComparison.OrdinalIgnoreCase))
@@ -264,9 +319,7 @@ namespace CopyrightUpdater
                             {
                                 // We have an existing license comment but it
                                 // doesn't match so replace it with the correct one.
-                                var temp = file.FullName + ".COPYRIGHT.TEMP";
-                                File.WriteAllText(temp, File.ReadAllText(file.FullName).Replace(commentText, newComment));
-                                File.Replace(temp, file.FullName, null);
+                                WriteText(file, fileText.Replace(commentText, newComment));
                                 Interlocked.Increment(ref updated);
                             }
                         }
@@ -277,18 +330,8 @@ namespace CopyrightUpdater
                         if (enforce)
                         {
                             Interlocked.Increment(ref added);
-                            var temp = file.FullName + ".COPYRIGHT.TEMP";
-
-                            if (file.Extension == ".php")
-                            {
-                                File.WriteAllText(temp, "<?php" + "\n" + String.Format(config.licenseText, DateTime.Now.Year) + "\n\n" + File.ReadAllText(file.FullName).Replace("<?php", ""));
-                            }
-                            else
-                            {
-                                var newComment = GetCorrectComment(config, file.FullName, dirConfig.directoryKey);
-                                File.WriteAllText(temp, newComment + "\n\n" + File.ReadAllText(file.FullName));
-                            }
-                            File.Replace(temp, file.FullName, null);
+                            WriteText(file, AddComment(file, fileText,
+                                GetCorrectComment(config, file.FullName, dirConfig.directoryKey)));
                         }
                     }
 
@@ -317,6 +360,7 @@ namespace CopyrightUpdater
                 Console.WriteLine($"License comment updated: {updated}");
                 Console.WriteLine($"License comment added: {added}");
                 Console.WriteLine($"License comment verified: {matching}");
+                Console.WriteLine($"Another license, left as it is: {otherlicense}");
 
                 if (unknownpatent > 0)
                 {
